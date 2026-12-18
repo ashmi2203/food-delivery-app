@@ -9,12 +9,18 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const JWT_SECRET = 'my_super_secret_key_123';
+const JWT_SECRET = process.env.JWT_SECRET || 'my_super_secret_key_123';
+const PORT = process.env.PORT || 5000;
 
 const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: { origin: "*", methods: ["GET", "POST", "PATCH"] }
+});
+
+// --- ROOT ROUTE (Fixes "Cannot GET /" on Render) ---
+app.get('/', (req, res) => {
+  res.send('Food Delivery App Backend is running!');
 });
 
 // --- IN-MEMORY STORAGE (For simplicity) ---
@@ -162,6 +168,6 @@ app.patch('/api/orders/:id/status', (req, res) => {
   }
 });
 
-server.listen(5000, () => {
-  console.log('🚀 Backend server running on http://localhost:5000');
+server.listen(PORT, () => {
+  console.log(`🚀 Backend server running on port ${PORT}`);
 });
