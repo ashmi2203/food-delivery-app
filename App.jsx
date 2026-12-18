@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import axios from 'axios';
+import Login from './Login';
+import DeliveryTracker from './DeliveryTracker';
 
-const socket = io('http://localhost:5000', { autoConnect: true });
+const socket = io('https://food-delivery-app-l4sz.onrender.com', { autoConnect: true });
 
 // Guaranteed working fallback image
 const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80';
@@ -161,17 +163,88 @@ const MENU_ITEMS = [
   }
 ];
 
+function TiltCard({ children, style, className, onClick, maxTilt = 9, lift = 14 }) {
+  const ref = useRef(null);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, glareX: 50, glareY: 50, active: false });
+
+  const handleMouseMove = (e) => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    setTilt({
+      rx: (0.5 - py) * maxTilt * 2,
+      ry: (px - 0.5) * maxTilt * 2,
+      glareX: px * 100,
+      glareY: py * 100,
+      active: true,
+    });
+  };
+
+  const handleLeave = () => setTilt((t) => ({ ...t, rx: 0, ry: 0, active: false }));
+
+  return (
+    <div
+      ref={ref}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleLeave}
+      onClick={onClick}
+      className={className}
+      style={{
+        position: 'relative',
+        ...style,
+        transform: `perspective(1000px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateY(${tilt.active ? -lift : 0}px) scale(${tilt.active ? 1.025 : 1})`,
+        transition: tilt.active ? 'transform 0.12s ease-out, box-shadow 0.2s ease' : 'transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease',
+        boxShadow: tilt.active
+          ? '0 30px 45px -12px rgba(45,55,72,0.28), 0 10px 18px -8px rgba(45,55,72,0.14)'
+          : (style && style.boxShadow) || '0 2px 8px rgba(0,0,0,0.02)',
+        willChange: 'transform',
+      }}
+    >
+      {children}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          borderRadius: 'inherit',
+          background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.55), transparent 55%)`,
+          opacity: tilt.active ? 0.65 : 0,
+          transition: 'opacity 0.25s ease',
+          pointerEvents: 'none',
+          mixBlendMode: 'overlay',
+        }}
+      />
+    </div>
+  );
+}
+
 export default function App() {
-  const [view, setView] = useState('customer');
+  const [currentUser, setCurrentUser] = useState(() => {
+    const saved = localStorage.getItem('user');
+    return saved ? JSON.parse(saved) : null;
+  });
+
+  const [view, setView] = useState('customer'); // 'customer', 'kitchen', 'map'
   const [activeCategory, setActiveCategory] = useState('All');
   const [cart, setCart] = useState([]);
   const [isCartModalOpen, setIsCartModalOpen] = useState(false);
   const [selectedItemModal, setSelectedItemModal] = useState(null);
   const [activeCustomerOrder, setActiveCustomerOrder] = useState(null);
   const [kitchenOrders, setKitchenOrders] = useState([]);
+  const [heroTilt, setHeroTilt] = useState({ rx: 0, ry: 0 });
+
+  const handleHeroMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    setHeroTilt({ rx: (0.5 - py) * 16, ry: (px - 0.5) * 16 });
+  };
+  const resetHeroTilt = () => setHeroTilt({ rx: 0, ry: 0 });
 
   useEffect(() => {
-    axios.get('http://localhost:5000/api/orders')
+    axios.get('https://food-delivery-app-l4sz.onrender.com/api/orders')
       .then((res) => setKitchenOrders(res.data))
       .catch(() => {});
   }, []);
@@ -195,6 +268,21 @@ export default function App() {
       socket.off('order_status_updated');
     };
   }, []);
+
+  const handleLoginSuccess = (user) => {
+    setCurrentUser(user);
+    if (user.role === 'admin') {
+      setView('kitchen');
+    } else {
+      setView('customer');
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    setCurrentUser(null);
+  };
 
   const addToCart = (item, e) => {
     if (e) e.stopPropagation();
@@ -225,7 +313,7 @@ export default function App() {
     if (cart.length === 0) return;
     try {
       const itemNames = cart.map((i) => `${i.name} (x${i.qty})`);
-      const res = await axios.post('http://localhost:5000/api/orders', {
+      const res = await axios.post('https://food-delivery-app-l4sz.onrender.com/api/orders', {
         items: itemNames,
         totalAmount: grandTotal,
       });
@@ -241,7 +329,7 @@ export default function App() {
 
   const handleUpdateStatus = async (orderId, newStatus) => {
     try {
-      await axios.patch(`http://localhost:5000/api/orders/${orderId}/status`, { status: newStatus });
+      await axios.patch(`https://food-delivery-app-l4sz.onrender.com/api/orders/${orderId}/status`, { status: newStatus });
     } catch (err) {
       console.error(err);
     }
@@ -251,6 +339,21 @@ export default function App() {
     e.target.onerror = null;
     e.target.src = FALLBACK_IMAGE;
   };
+
+  // If not logged in, render the Login screen
+  if (!currentUser) {
+    return <Login onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  // If viewing the live map tracking
+  if (view === 'map') {
+    return (
+      <DeliveryTracker 
+        orderId={activeCustomerOrder ? activeCustomerOrder.id : 'ORD-1001'} 
+        onBack={() => setView('customer')} 
+      />
+    );
+  }
 
   const categories = ['All', 'Burgers', 'Asian Fusion', 'Pizzas', 'Sides', 'Healthy', 'Mexican', 'Gourmet', 'Pasta', 'Desserts', 'Drinks'];
   const filteredMenu = MENU_ITEMS.filter((i) => activeCategory === 'All' || i.cat === activeCategory);
@@ -313,8 +416,46 @@ export default function App() {
         }
 
         .floating-cart-bar {
-          box-shadow: 0 20px 25px -5px rgba(45, 55, 72, 0.25);
+          box-shadow: 0 20px 25px -5px rgba(45, 55, 72, 0.4), 0 8px 10px -6px rgba(45, 55, 72, 0.25);
           animation: floatCartUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease;
+        }
+        .floating-cart-bar:hover {
+          transform: translate(-50%, -4px);
+          box-shadow: 0 26px 32px -6px rgba(45, 55, 72, 0.45), 0 10px 14px -6px rgba(45, 55, 72, 0.3);
+        }
+
+        @keyframes blobFloatA {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          50% { transform: translate(30px, -20px) scale(1.08); }
+        }
+        @keyframes blobFloatB {
+          0%, 100% { transform: translate(0, 0) scale(1); }
+          50% { transform: translate(-25px, 25px) scale(1.06); }
+        }
+        @keyframes orbitFloat {
+          0%, 100% { transform: translateY(0) rotate(var(--r, -6deg)); }
+          50% { transform: translateY(-10px) rotate(var(--r, -6deg)); }
+        }
+
+        .blob {
+          position: absolute;
+          border-radius: 50%;
+          filter: blur(50px);
+          pointer-events: none;
+        }
+
+        .btn-3d {
+          position: relative;
+          box-shadow: 0 5px 0 rgba(0,0,0,0.16), 0 14px 22px -6px rgba(45,55,72,0.35);
+        }
+        .btn-3d:hover {
+          transform: translateY(-2px) !important;
+          box-shadow: 0 7px 0 rgba(0,0,0,0.16), 0 18px 26px -6px rgba(45,55,72,0.4);
+        }
+        .btn-3d:active {
+          transform: translateY(4px) !important;
+          box-shadow: 0 1px 0 rgba(0,0,0,0.16), 0 4px 8px -2px rgba(45,55,72,0.3);
         }
       `}</style>
 
@@ -331,163 +472,170 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            {currentUser.role !== 'admin' && (
+              <button
+                onClick={() => setView('customer')}
+                style={{
+                  padding: '9px 20px',
+                  borderRadius: '20px',
+                  border: 'none',
+                  backgroundColor: view === 'customer' ? '#2d3748' : 'transparent',
+                  color: view === 'customer' ? '#ffffff' : '#718096',
+                  fontWeight: '600',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+              >
+                Our Menu
+              </button>
+            )}
+
+            {/* Admin/Kitchen view */}
+            {(currentUser.role === 'admin' || view === 'kitchen') && (
+              <button
+                onClick={() => setView('kitchen')}
+                style={{
+                  padding: '9px 20px',
+                  borderRadius: '20px',
+                  border: '1px solid #cbd5e0',
+                  backgroundColor: view === 'kitchen' ? '#2d3748' : '#ffffff',
+                  color: view === 'kitchen' ? '#ffffff' : '#2d3748',
+                  fontWeight: '600',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+              >
+                Kitchen Console ({kitchenOrders.length})
+              </button>
+            )}
+
+            {/* Logout button */}
             <button
-              onClick={() => setView('customer')}
+              onClick={handleLogout}
               style={{
-                padding: '9px 20px',
-                borderRadius: '20px',
-                border: 'none',
-                backgroundColor: view === 'customer' ? '#2d3748' : 'transparent',
-                color: view === 'customer' ? '#ffffff' : '#718096',
-                fontWeight: '600',
-                fontSize: '13px',
-                cursor: 'pointer',
-                transition: 'all 0.2s'
+                padding: '8px 14px',
+                borderRadius: '16px',
+                border: '1px solid #ff4d6d',
+                backgroundColor: 'transparent',
+                color: '#ff4d6d',
+                fontSize: '12px',
+                fontWeight: '700',
+                cursor: 'pointer'
               }}
             >
-              Our Menu
-            </button>
-            
-            <button
-              onClick={() => setView('kitchen')}
-              style={{
-                padding: '9px 20px',
-                borderRadius: '20px',
-                border: '1px solid #cbd5e0',
-                backgroundColor: view === 'kitchen' ? '#2d3748' : '#ffffff',
-                color: view === 'kitchen' ? '#ffffff' : '#2d3748',
-                fontWeight: '600',
-                fontSize: '13px',
-                cursor: 'pointer',
-                transition: 'all 0.2s'
-              }}
-            >
-              Kitchen ({kitchenOrders.length})
+              Sign Out ({currentUser.role})
             </button>
           </div>
         </div>
       </header>
 
-      {/* Hero Banner */}
-      <div style={{ 
-        background: 'linear-gradient(135deg, #ffe5ec 0%, #f0f3ff 50%, #e8f5e9 100%)', 
-        padding: '50px 24px 60px', 
-        position: 'relative', 
-        overflow: 'hidden', 
-        borderBottom: '1px solid #e8e4d9' 
-      }}>
-        <div style={{ maxWidth: '1280px', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '40px', alignItems: 'center' }}>
-          
-          <div style={{ zIndex: 2 }}>
-            <span style={{ backgroundColor: '#ffffff', color: '#ff4d6d', padding: '6px 14px', borderRadius: '16px', fontWeight: '800', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.5px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
-              Chef's Feature • ₹499
-            </span>
-            <h1 style={{ fontSize: '44px', fontWeight: '800', lineHeight: '1.15', color: '#2d3748', margin: '16px 0', textTransform: 'uppercase', letterSpacing: '-0.5px' }}>
-              Wagyu & Truffle <br/><span style={{ color: '#ff4d6d' }}>Smash Burger</span>
-            </h1>
+      {/* Hero Banner (Only shown for customer view) */}
+      {view === 'customer' && (
+        <div style={{ 
+          background: 'linear-gradient(135deg, #ffe5ec 0%, #f0f3ff 50%, #e8f5e9 100%)', 
+          padding: '50px 24px 60px', 
+          position: 'relative', 
+          overflow: 'hidden', 
+          borderBottom: '1px solid #e8e4d9' 
+        }}>
+          <div className="blob" style={{ width: '260px', height: '260px', top: '-80px', left: '-60px', background: 'radial-gradient(circle, rgba(255,77,109,0.35), transparent 70%)', animation: 'blobFloatA 12s ease-in-out infinite' }} />
+          <div className="blob" style={{ width: '220px', height: '220px', bottom: '-70px', right: '4%', background: 'radial-gradient(circle, rgba(34,197,94,0.3), transparent 70%)', animation: 'blobFloatB 14s ease-in-out infinite' }} />
+          <div className="blob" style={{ width: '180px', height: '180px', top: '20%', right: '18%', background: 'radial-gradient(circle, rgba(96,165,250,0.28), transparent 70%)', animation: 'blobFloatA 16s ease-in-out infinite reverse' }} />
+
+          <div style={{ maxWidth: '1280px', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '40px', alignItems: 'center', position: 'relative', zIndex: 1 }}>
             
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px', margin: '20px 0 28px' }}>
-              <div style={{
-                backgroundColor: '#ff4d6d',
-                color: '#ffffff',
-                borderRadius: '50%',
-                width: '80px',
-                height: '80px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justify: 'center',
-                fontWeight: '800',
-                animation: 'pulseBadgePastel 4s infinite ease-in-out',
-                lineHeight: '1.1'
-              }}>
-                <span style={{ fontSize: '18px' }}>NEW</span>
-                <span style={{ fontSize: '9px', textTransform: 'uppercase' }}>Gourmet</span>
+            <div style={{ zIndex: 2 }}>
+              <span style={{ backgroundColor: '#ffffff', color: '#ff4d6d', padding: '6px 14px', borderRadius: '16px', fontWeight: '800', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.5px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
+                Chef's Feature • ₹499
+              </span>
+              <h1 style={{ fontSize: '44px', fontWeight: '800', lineHeight: '1.15', color: '#2d3748', margin: '16px 0', textTransform: 'uppercase', letterSpacing: '-0.5px' }}>
+                Wagyu & Truffle <br/><span style={{ color: '#ff4d6d' }}>Smash Burger</span>
+              </h1>
+              
+              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', margin: '20px 0 28px' }}>
+                <div style={{
+                  backgroundColor: '#ff4d6d',
+                  color: '#ffffff',
+                  borderRadius: '50%',
+                  width: '80px',
+                  height: '80px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: '800',
+                  animation: 'pulseBadgePastel 4s infinite ease-in-out',
+                  lineHeight: '1.1'
+                }}>
+                  <span style={{ fontSize: '18px' }}>NEW</span>
+                  <span style={{ fontSize: '9px', textTransform: 'uppercase' }}>Gourmet</span>
+                </div>
+                <p style={{ color: '#4a5568', fontSize: '14px', maxWidth: '280px', margin: 0, fontWeight: '500', lineHeight: '1.5' }}>
+                  Double Wagyu smash patties, rich truffle aioli, melted Gruyère cheese, caramelized onions on a brioche bun.
+                </p>
               </div>
-              <p style={{ color: '#4a5568', fontSize: '14px', maxWidth: '280px', margin: 0, fontWeight: '500', lineHeight: '1.5' }}>
-                Double Wagyu smash patties, rich truffle aioli, melted Gruyère cheese, caramelized onions on a brioche bun.
-              </p>
+
+              <button 
+                onClick={(e) => addToCart(MENU_ITEMS[0], e)}
+                className="btn-pro btn-3d"
+                style={{ backgroundColor: '#2d3748', color: '#ffffff', border: 'none', padding: '14px 32px', borderRadius: '24px', fontWeight: '700', fontSize: '14px', textTransform: 'uppercase', cursor: 'pointer' }}
+              >
+                Order Online Now
+              </button>
             </div>
 
-            <button 
-              onClick={(e) => addToCart(MENU_ITEMS[0], e)}
-              className="btn-pro"
-              style={{ backgroundColor: '#2d3748', color: '#ffffff', border: 'none', padding: '14px 32px', borderRadius: '24px', fontWeight: '700', fontSize: '14px', textTransform: 'uppercase', cursor: 'pointer', boxShadow: '0 4px 14px rgba(45,55,72,0.2)' }}
+            <div
+              onMouseMove={handleHeroMove}
+              onMouseLeave={resetHeroTilt}
+              style={{ position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '340px', perspective: '1200px' }}
             >
-              Order Online Now
-            </button>
-          </div>
+              <div
+                style={{
+                  position: 'relative',
+                  display: 'flex',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  transform: `rotateX(${heroTilt.rx}deg) rotateY(${heroTilt.ry}deg)`,
+                  transformStyle: 'preserve-3d',
+                  transition: 'transform 0.2s ease-out'
+                }}
+              >
+                <div style={{
+                  position: 'absolute',
+                  width: '350px',
+                  height: '350px',
+                  borderRadius: '50%',
+                  background: 'radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0) 70%)',
+                  zIndex: 0,
+                  transform: 'translateZ(-30px)'
+                }} />
 
-          <div style={{ position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '340px' }}>
-            <div style={{ position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-              <div style={{
-                position: 'absolute',
-                width: '350px',
-                height: '350px',
-                borderRadius: '50%',
-                background: 'radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0) 70%)',
-                zIndex: 0
-              }} />
-
-              <img 
-                className="rotating-hero-img"
-                referrerPolicy="no-referrer"
-                crossOrigin="anonymous"
-                onError={handleImageError}
-                src={MENU_ITEMS[0].image} 
-                alt="Wagyu Smash Burger" 
-                style={{ 
-                  width: '320px', 
-                  height: '320px', 
-                  objectFit: 'cover', 
-                  borderRadius: '50%', 
-                  boxShadow: '0 20px 40px rgba(45, 55, 72, 0.15)',
-                  border: '6px solid #ffffff',
-                  zIndex: 1
-                }} 
-              />
-            </div>
-          </div>
-
-        </div>
-      </div>
-
-      {/* Marquee Ticker */}
-      <div style={{ backgroundColor: '#ffffff', padding: '14px 0', borderBottom: '1px solid #f1f0ea', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', width: '200%', animation: 'marqueeScroll 35s linear infinite' }}>
-          {[...MENU_ITEMS, ...MENU_ITEMS].map((item, index) => (
-            <div 
-              key={index} 
-              onClick={() => setSelectedItemModal(item)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                margin: '0 10px',
-                backgroundColor: item.cardBg,
-                padding: '8px 16px',
-                borderRadius: '16px',
-                border: '1px solid #eee9e0',
-                whiteSpace: 'nowrap',
-                cursor: 'pointer'
-              }}
-            >
-              <img 
-                referrerPolicy="no-referrer" 
-                crossOrigin="anonymous"
-                onError={handleImageError} 
-                src={item.image} 
-                alt={item.name} 
-                style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover' }} 
-              />
-              <div>
-                <div style={{ color: '#2d3748', fontWeight: '700', fontSize: '12px' }}>{item.name}</div>
-                <div style={{ color: item.accentBg, fontWeight: '800', fontSize: '11px' }}>₹{item.price}</div>
+                <img 
+                  className="rotating-hero-img"
+                  referrerPolicy="no-referrer"
+                  crossOrigin="anonymous"
+                  onError={handleImageError}
+                  src={MENU_ITEMS[0].image} 
+                  alt="Wagyu Smash Burger" 
+                  style={{ 
+                    width: '320px', 
+                    height: '320px', 
+                    objectFit: 'cover', 
+                    borderRadius: '50%', 
+                    boxShadow: '0 30px 50px rgba(45, 55, 72, 0.28), 0 8px 16px rgba(45, 55, 72, 0.12)',
+                    border: '6px solid #ffffff',
+                    zIndex: 1,
+                    transform: 'translateZ(20px)'
+                  }} 
+                />
               </div>
             </div>
-          ))}
+
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Content Area */}
       <main style={{ maxWidth: '1280px', margin: '40px auto 0', padding: '0 24px', width: '100%' }}>
@@ -519,13 +667,14 @@ export default function App() {
               ))}
             </div>
 
-            {/* Unique Colorful Menu Card Grid */}
+            {/* Colorful Menu Card Grid */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: '24px', width: '100%' }}>
               {filteredMenu.map((item) => (
-                <div
+                <TiltCard
                   key={item.id}
-                  className="card-pro"
                   onClick={() => setSelectedItemModal(item)}
+                  maxTilt={8}
+                  lift={10}
                   style={{
                     backgroundColor: item.cardBg,
                     borderRadius: '20px',
@@ -534,15 +683,14 @@ export default function App() {
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
-                    justify: 'space-between',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
+                    justifyContent: 'space-between'
                   }}
                 >
                   <div>
                     <div style={{ position: 'relative', height: '180px', overflow: 'hidden' }}>
                       <img 
                         referrerPolicy="no-referrer" 
-                        crossOrigin="anonymous"
+                        crossOrigin="anonymous" 
                         onError={handleImageError} 
                         src={item.image} 
                         alt={item.name} 
@@ -550,9 +698,6 @@ export default function App() {
                       />
                       <span style={{ position: 'absolute', top: '12px', right: '12px', backgroundColor: item.accentBg, color: '#ffffff', fontSize: '10px', fontWeight: '800', padding: '4px 10px', borderRadius: '10px', textTransform: 'uppercase' }}>
                         {item.badge}
-                      </span>
-                      <span style={{ position: 'absolute', bottom: '12px', left: '12px', backgroundColor: 'rgba(255,255,255,0.95)', color: '#2d3748', fontSize: '11px', fontWeight: '800', padding: '4px 10px', borderRadius: '8px', backdropFilter: 'blur(4px)' }}>
-                        {item.rating}
                       </span>
                     </div>
 
@@ -582,7 +727,7 @@ export default function App() {
                       + Add
                     </button>
                   </div>
-                </div>
+                </TiltCard>
               ))}
             </div>
           </div>
@@ -603,7 +748,7 @@ export default function App() {
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
               {kitchenOrders.map((ord) => (
-                <div key={ord.id} style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '20px', border: '1px solid #eee9e0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+                <TiltCard key={ord.id} maxTilt={4} lift={6} style={{ backgroundColor: '#ffffff', borderRadius: '16px', padding: '20px', border: '1px solid #eee9e0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', borderBottom: '1px solid #f7f5ee', paddingBottom: '8px' }}>
                       <strong style={{ color: '#ff4d6d', fontSize: '15px' }}>#{ord.id}</strong>
@@ -649,18 +794,24 @@ export default function App() {
                       ))}
                     </div>
                   </div>
-                </div>
+                </TiltCard>
               ))}
             </div>
           </div>
         )}
       </main>
 
-      {/* Floating Bottom Cart Bar */}
+      {/* Floating Bottom Cart / Tracking Bar */}
       {view === 'customer' && (totalItemsCount > 0 || activeCustomerOrder) && (
         <div 
           className="floating-cart-bar"
-          onClick={() => setIsCartModalOpen(true)}
+          onClick={() => {
+            if (activeCustomerOrder && activeCustomerOrder.status === 'Out for Delivery') {
+              setView('map');
+            } else {
+              setIsCartModalOpen(true);
+            }
+          }}
           style={{
             position: 'fixed',
             bottom: '24px',
@@ -674,7 +825,7 @@ export default function App() {
             borderRadius: '24px',
             padding: '12px 24px',
             display: 'flex',
-            justify: 'space-between',
+            justifyContent: 'space-between',
             alignItems: 'center',
             cursor: 'pointer'
           }}
@@ -711,12 +862,14 @@ export default function App() {
               cursor: 'pointer'
             }}
           >
-            {activeCustomerOrder ? 'Track Order 🛵' : 'Checkout ➔'}
+            {activeCustomerOrder 
+              ? (activeCustomerOrder.status === 'Out for Delivery' ? 'Live Map 🗺️' : 'Track Order 🛵') 
+              : 'Checkout ➔'}
           </button>
         </div>
       )}
 
-      {/* Cart Modal */}
+      {/* Cart & Tracking Modal */}
       {isCartModalOpen && (
         <div 
           onClick={() => setIsCartModalOpen(false)}
@@ -755,6 +908,30 @@ export default function App() {
                   <p style={{ color: '#718096', fontSize: '12px', margin: 0 }}>Estimated Delivery in 20-25 mins</p>
                 </div>
 
+                {/* If Out for Delivery, show button to open the live GPS Map */}
+                {activeCustomerOrder.status === 'Out for Delivery' && (
+                  <button
+                    onClick={() => {
+                      setIsCartModalOpen(false);
+                      setView('map');
+                    }}
+                    style={{
+                      width: '100%',
+                      margin: '12px 0',
+                      padding: '12px',
+                      backgroundColor: '#3742fa',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '12px',
+                      fontWeight: '700',
+                      fontSize: '13px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    🗺️ Open Live GPS Delivery Map
+                  </button>
+                )}
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', margin: '20px 0' }}>
                   {STEPS.map((step, idx) => {
                     const currentIdx = STEPS.findIndex((s) => s.id === activeCustomerOrder.status);
@@ -792,7 +969,7 @@ export default function App() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                         <img 
                           referrerPolicy="no-referrer" 
-                          crossOrigin="anonymous"
+                          crossOrigin="anonymous" 
                           onError={handleImageError} 
                           src={item.image} 
                           alt={item.name} 
@@ -830,7 +1007,7 @@ export default function App() {
 
                 <button
                   onClick={handlePlaceOrder}
-                  className="btn-pro"
+                  className="btn-pro btn-3d"
                   style={{
                     width: '100%',
                     padding: '14px',
@@ -874,7 +1051,7 @@ export default function App() {
             <div style={{ position: 'relative', height: '200px' }}>
               <img 
                 referrerPolicy="no-referrer" 
-                crossOrigin="anonymous"
+                crossOrigin="anonymous" 
                 onError={handleImageError} 
                 src={selectedItemModal.image} 
                 alt={selectedItemModal.name} 
@@ -912,7 +1089,7 @@ export default function App() {
                     addToCart(selectedItemModal, e);
                     setSelectedItemModal(null);
                   }}
-                  className="btn-pro"
+                  className="btn-pro btn-3d"
                   style={{ backgroundColor: selectedItemModal.accentBg, color: '#ffffff', border: 'none', padding: '10px 22px', borderRadius: '14px', fontWeight: '800', fontSize: '12px', textTransform: 'uppercase', cursor: 'pointer' }}
                 >
                   Add To Order
